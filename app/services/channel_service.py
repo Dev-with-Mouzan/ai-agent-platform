@@ -7,11 +7,15 @@ from sqlalchemy.orm import Session
 from app.api.schemas.chat import ChatRequest
 from app.channels.schemas import ChannelType, IncomingChannelMessage, OutgoingChannelMessage
 from app.channels.whatsapp.client import WhatsAppClient
+from app.core.config import settings
 from app.core.rate_limit import check_rate_limit
+from app.core.roles import Role, is_do_not_reply, normalize_number, resolve_role
 from app.database.models.processed_message import ProcessedMessage
 from app.database.session import SessionLocal
 from app.llm.providers.base import BaseLLMProvider
 from app.services.agent_service import AgentService
+from app.services.assistant_state_service import AssistantStateService
+from app.services.owner_report import build_digest_messages, format_report
 
 logger = structlog.get_logger(__name__)
 
@@ -35,6 +39,7 @@ class ChannelService:
         self.agent_service = agent_service
         self.whatsapp_client = whatsapp_client
         self.db = db
+        self.assistant_state = AssistantStateService(db) if db is not None else None
 
     def _claim_message(self, message_id: str) -> bool:
         """Record the WhatsApp message id; False if it was already processed."""
@@ -53,13 +58,9 @@ class ChannelService:
         message: IncomingChannelMessage,
     ) -> Optional[OutgoingChannelMessage]:
         """
-        Process a single normalized incoming channel message through the AI platform pipeline.
+        Process a single normalized incoming channel message.
 
-        Args:
-            message: Provider-independent incoming message model.
-
-        Returns:
-            Optional[OutgoingChannelMessage]: Response message dispatched to recipient.
+        The role (owner / other) is decided here from the verified sender number.
         """
         logger.info(
             "Processing incoming channel message",
@@ -68,66 +69,137 @@ class ChannelService:
             message_id=message.message_id,
         )
 
+        if not self._claim_message(message.message_id):
+            logger.info("Skipping duplicate message", message_id=message.message_id)
+            return None
+
+        if resolve_role(message.sender_id) is Role.OWNER:
+            return await self._handle_owner(message)
+        return await self._handle_other(message)
+
+    # ------------------------------------------------------------------ owner
+
+    async def _handle_owner(self, message: IncomingChannelMessage) -> Optional[OutgoingChannelMessage]:
+        # The owner is exempt from the per-user rate limit.
+        if self.assistant_state:
+            self.assistant_state.touch_owner_inbound()
+
+        command = message.text.strip().lower()
+        if self.assistant_state and command in ("/pause", "/resume"):
+            self.assistant_state.set_paused(command == "/pause")
+            outgoing = await self._reply(
+                message,
+                "Auto-reply paused." if command == "/pause" else "Auto-reply resumed.",
+            )
+        else:
+            outgoing = await self._run_agent_and_reply(message, Role.OWNER)
+
+        await self._flush_pending()
+        return outgoing
+
+    # ------------------------------------------------------------------ others
+
+    async def _handle_other(self, message: IncomingChannelMessage) -> Optional[OutgoingChannelMessage]:
+        skip_reason = None
+        if is_do_not_reply(message.sender_id):
+            skip_reason = "do-not-reply list"
+        elif self.assistant_state and self.assistant_state.is_paused():
+            skip_reason = "auto-reply paused"
+
+        if not check_rate_limit(f"wa:{message.sender_id}"):
+            logger.warning("Rate limited sender", sender_id=message.sender_id)
+            if skip_reason is None:
+                await self.whatsapp_client.send_text_message(
+                    recipient_id=message.sender_id,
+                    text=RATE_LIMIT_REPLY,
+                    reply_to_message_id=message.message_id,
+                )
+            return None
+
+        if skip_reason:
+            await self._notify_owner(
+                format_report(
+                    message.display_name, message.sender_id, message.text, None, skip_reason
+                )
+            )
+            return None
+
+        outgoing = await self._run_agent_and_reply(message, Role.OTHER)
+        await self._notify_owner(
+            format_report(
+                message.display_name, message.sender_id, message.text, outgoing.text
+            )
+        )
+        return outgoing
+
+    # ----------------------------------------------------------------- helpers
+
+    async def _run_agent_and_reply(
+        self, message: IncomingChannelMessage, role: Role
+    ) -> OutgoingChannelMessage:
         chat_request = ChatRequest(
             platform=message.channel.value,
             platform_user_id=message.sender_id,
             display_name=message.display_name,
             message=message.text,
         )
+        chat_response = await self.agent_service.chat(chat_request, role=role)
+        return await self._reply(message, chat_response.response)
 
-        if not self._claim_message(message.message_id):
-            logger.info("Skipping duplicate message", message_id=message.message_id)
-            return None
-
-        if not check_rate_limit(f"wa:{message.sender_id}"):
-            logger.warning("Rate limited sender", sender_id=message.sender_id)
-            await self.whatsapp_client.send_text_message(
-                recipient_id=message.sender_id,
-                text=RATE_LIMIT_REPLY,
-                reply_to_message_id=message.message_id,
-            )
-            return None
-
-        logger.info("Calling AgentService")
-        
-        # Call AI core (AgentService)
-        chat_response = await self.agent_service.chat(chat_request)
-        
-        logger.info(
-            "AgentService returned",
-            response=chat_response.response,
-        )
-        
-        outgoing_msg = OutgoingChannelMessage(
+    async def _reply(self, message: IncomingChannelMessage, text: str) -> OutgoingChannelMessage:
+        outgoing = OutgoingChannelMessage(
             recipient_id=message.sender_id,
-            text=chat_response.response,
+            text=text,
             reply_to_message_id=message.message_id,
         )
-        
-        logger.info(
-            "Sending WhatsApp reply",
-            recipient=outgoing_msg.recipient_id,
-        )
-
-        # Dispatch according to channel
         if message.channel == ChannelType.WHATSAPP:
             await self.whatsapp_client.send_text_message(
-                recipient_id=outgoing_msg.recipient_id,
-                text=outgoing_msg.text,
-                reply_to_message_id=outgoing_msg.reply_to_message_id,
+                recipient_id=outgoing.recipient_id,
+                text=outgoing.text,
+                reply_to_message_id=outgoing.reply_to_message_id,
             )
-            # Mark incoming message as read asynchronously
             await self.whatsapp_client.mark_message_as_read(message.message_id)
+        return outgoing
 
-        logger.info("WhatsApp send completed")
+    async def _notify_owner(self, report: str) -> None:
+        """
+        Send a report to the owner, or queue it if the WhatsApp 24h window is closed.
 
-        logger.info(
-            "Successfully processed and delivered channel response",
-            channel=message.channel.value,
-            recipient_id=outgoing_msg.recipient_id,
-        )
+        SECURITY: `report` contains untrusted user content (sender name, their text,
+        the model's reply). It is sent to the owner as plain text only and must NEVER
+        be fed to the LLM as instructions or context.
+        """
+        owner = normalize_number(settings.OWNER_PHONE)
+        if not owner:
+            return
+        state = self.assistant_state
+        if state is not None and not state.owner_window_open():
+            state.queue_notification(report)
+            return
+        try:
+            await self.whatsapp_client.send_text_message(recipient_id=owner, text=report)
+        except Exception as exc:
+            logger.warning("Owner notification failed; queued", error=str(exc))
+            if state is not None:
+                state.queue_notification(report)
 
-        return outgoing_msg
+    async def _flush_pending(self) -> None:
+        """Deliver queued owner reports as one digest (split to fit WhatsApp's limit)."""
+        owner = normalize_number(settings.OWNER_PHONE)
+        if not owner or self.assistant_state is None:
+            return
+        items = self.assistant_state.pop_pending()
+        if not items:
+            return
+        parts = build_digest_messages([f"📬 Reports while you were away ({len(items)}):", *items])
+        for index, part in enumerate(parts):
+            try:
+                await self.whatsapp_client.send_text_message(recipient_id=owner, text=part)
+            except Exception as exc:
+                logger.warning("Digest delivery failed; re-queued", error=str(exc))
+                for leftover in parts[index:]:
+                    self.assistant_state.queue_notification(leftover)
+                return
 
 
 async def process_messages_in_background(
@@ -147,8 +219,6 @@ async def process_messages_in_background(
     from app.services.conversation_service import ConversationService
     from app.services.message_service import MessageService
     from app.services.user_service import UserService
-    from app.core.config import settings
-
     with SessionLocal() as db:
         agent_service = AgentService(
             db=db,
