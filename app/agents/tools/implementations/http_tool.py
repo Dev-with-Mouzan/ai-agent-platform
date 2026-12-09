@@ -7,7 +7,6 @@ Executes external HTTP requests (GET, POST, PUT, DELETE) using httpx.
 from __future__ import annotations
 
 import json
-from typing import Any
 import httpx
 
 from app.agents.tools.base import BaseTool

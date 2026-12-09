@@ -31,5 +31,4 @@ Provider abstraction: `BaseLLMProvider` (`generate()` + `capabilities`) → `LLM
 Gotchas:
 - Native tool calling is effectively not wired: `GroqProvider` never binds tools and `generate()` returns only text, while the decision engine feeds the *user's string* (`latest_message`) to the adapter's `parse_tool_call`, so it always falls through to `ToolSelector`, the `/tool <name> <args>` prefix heuristic. Unknown `/tool` names return no tool call (there is no `echo` tool).
 - Webhook verify token: `WEBHOOK_VERIFY_TOKEN` is canonical; `VERIFY_TOKEN` is accepted as an env alias in `config.py`.
-- `app/api/routers/admin.py`, `app/agents/workflows/`, `app/channels/telegram/`, `app/utils/` are empty placeholders.
 - The only Alembic migration is the initial schema (users/conversations/messages); `alembic/env.py` overrides `sqlalchemy.url` from settings and must import every model module for autogenerate.

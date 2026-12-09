@@ -1,14 +1,9 @@
-import hmac
-import hashlib
 import json
 from unittest.mock import AsyncMock, patch
-import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.core.config import settings
-from app.channels.schemas import IncomingChannelMessage, OutgoingChannelMessage, ChannelType
-from app.channels.whatsapp.adapter import WhatsAppAdapter
 from app.channels.whatsapp.client import WhatsAppClient
 
 

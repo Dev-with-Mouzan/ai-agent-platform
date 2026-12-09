@@ -7,7 +7,6 @@ Performs web search queries to fetch external search results.
 from __future__ import annotations
 
 import json
-from typing import Any
 import httpx
 
 from app.agents.tools.base import BaseTool

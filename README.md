@@ -57,25 +57,23 @@ ai-agent-platform/
 │   ├── main.py                   # FastAPI app factory, middleware, router registration
 │   ├── agents/                   # Agent subsystem (LLM orchestration, tools, prompts)
 │   ├── api/                      # HTTP layer: routers, schemas, dependencies, middleware
-│   ├── channels/                 # Messaging channel adapters (WhatsApp, Telegram, ...)
-│   ├── core/                     # Cross-cutting config, logging, security, constants
+│   ├── channels/                 # Messaging channel adapters (WhatsApp today)
+│   ├── core/                     # Cross-cutting config, logging, security
 │   ├── database/                 # SQLAlchemy engine, session, base model, ORM models
 │   ├── exceptions/               # Global exception handlers
 │   ├── llm/                      # LLM provider abstraction and implementations
 │   ├── repositories/             # Data-access layer (one repository per model)
-│   ├── services/                 # Business logic & transaction orchestration
-│   └── utils/                    # Shared helper utilities
+│   └── services/                 # Business logic & transaction orchestration
 ├── alembic/                      # Database migration environment
 │   ├── env.py                    # Alembic runtime config (loads settings + metadata)
 │   └── versions/                 # Migration scripts (initial schema)
 ├── tests/                        # Pytest suite (unit + end-to-end)
 │   └── fixtures/                 # Reusable test doubles (e.g. DummyLLMProvider)
 ├── flow/                         # Architecture flow diagrams (PDFs)
-├── docs/                         # Additional documentation
-├── scripts/                      # Operational / helper scripts
 ├── alembic.ini                   # Alembic configuration
-├── pyproject.toml                # Project metadata
+├── pyproject.toml                # Project metadata + pytest config
 ├── requirements.txt              # Python dependencies
+├── .env.example                  # Environment template (copy to .env; .env is not committed)
 ├── .env                          # Local environment variables (not committed)
 └── README.md
 ```
@@ -104,7 +102,7 @@ The intelligence of the platform. Fully decoupled from FastAPI and SQLAlchemy.
 
 | Path | Responsibility |
 | --- | --- |
-| `api/routers/` | Route modules: `health`, `chat`, `webhook`, `admin`. Aggregated under `/api/v1`. |
+| `api/routers/` | Route modules: `health`, `chat`, `webhook`. Aggregated under `/api/v1`. |
 | `api/schemas/` | Pydantic request/response models (`ChatRequest`, `ChatResponse`). |
 | `api/dependencies/` | FastAPI DI providers: `database`, `repositories`, `services`, `agent`, `llm`, `channels`. |
 | `api/middleware/request_logger.py` | `RequestLoggerMiddleware`: logs method, path, status, and duration. |
@@ -116,7 +114,6 @@ The intelligence of the platform. Fully decoupled from FastAPI and SQLAlchemy.
 | `channels/base.py` | `BaseChannelAdapter` ABC (`normalize_incoming`, `denormalize_outgoing`). |
 | `channels/schemas.py` | Channel-agnostic models: `ChannelType`, `MessageType`, `IncomingChannelMessage`, `OutgoingChannelMessage`. |
 | `channels/whatsapp/` | WhatsApp implementation: `router` (webhook), `adapter`, `client`, `schemas`. |
-| `channels/telegram/` | Placeholder for the Telegram channel. |
 
 ### `app/core` — Cross-Cutting Concerns
 
@@ -125,7 +122,6 @@ The intelligence of the platform. Fully decoupled from FastAPI and SQLAlchemy.
 | `core/config.py` | Pydantic `Settings` loaded from `.env` (cached via `lru_cache`). |
 | `core/logger.py` | Rich-based logging setup. |
 | `core/security.py` | `verify_whatsapp_signature`: HMAC-SHA256 webhook signature validation. |
-| `core/constants.py` | Application constants. |
 
 ### `app/database` — Persistence
 
@@ -162,13 +158,15 @@ The intelligence of the platform. Fully decoupled from FastAPI and SQLAlchemy.
    - `route_after_chat` conditionally routes to `tool_execution` or ends.
    - `tool_execution` node looks the tool up in `ToolRegistry`, executes it with a timeout, and stores a `ToolResult`.
    - Control returns to `chat`, which folds the tool output back into the prompt and produces the final answer.
+
+> **Current limitation:** tools only trigger via a `/tool <name> <args>` message; native LLM tool calling is planned but not yet wired.
 5. **Response delivery** — The assistant message is persisted, the transaction commits, and `ChannelService` sends the reply via the channel client (e.g. `WhatsAppClient.send_text_message`) and marks the inbound message as read.
 
 **Tool selection strategies** (`ToolDecisionEngine`) adapt to provider capabilities:
 
 - **Native tool calling** — provider supports function calling.
 - **Structured output** — provider supports structured outputs.
-- **Fallback selector** — rule-based heuristic: messages beginning with `/tool <name> ...` map to `calculator`, `datetime`, `web_search`, `http_client`, or `echo`.
+- **Fallback selector** — rule-based heuristic: messages beginning with `/tool <name> ...` map to `calculator`, `datetime`, `web_search`, or `http_client`. Unknown names produce no tool call.
 
 **Built-in tools:**
 
@@ -214,7 +212,7 @@ curl -X POST http://localhost:8000/api/v1/chat \
     "platform": "web",
     "platform_user_id": "user_123",
     "display_name": "Jane Doe",
-    "message": "/tool Calculate 25 * 4"
+    "message": "/tool calc 25*4"
   }'
 ```
 
@@ -256,7 +254,7 @@ Interactive API docs are available at `/docs` (Swagger UI) and `/redoc` when the
 
 ### Prerequisites
 
-- **Python 3.11+** (developed and tested with a recent CPython; a Python 3.14 environment is present in `.venv`).
+- **Python 3.12** (3.11+ should work; 3.14 is not recommended because some dependencies may lack wheels). The `.venv` is created locally and is not part of the repository.
 - **PostgreSQL** database (a managed instance such as Neon works well). Ensure `sslmode=require` if required by your host.
 - **Git** and a shell.
 - A **Groq API key** — https://console.groq.com/
@@ -324,7 +322,6 @@ WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_APP_SECRET=
 WHATSAPP_API_VERSION=v21.0
 WHATSAPP_BASE_URL=https://graph.facebook.com
-VERIFY_TOKEN=your_webhook_verify_token
 WEBHOOK_VERIFY_TOKEN=your_webhook_verify_token
 WEBHOOK_URL=
 
@@ -385,7 +382,7 @@ The server will be available at:
 ### 7. (Optional) Connect the WhatsApp channel
 
 1. Expose your local server over HTTPS using a tunnel, then set `WEBHOOK_URL` to `https://<your-domain>/api/v1/channels/whatsapp/webhook`.
-2. In the Meta App dashboard, set the webhook callback URL and verify token (`VERIFY_TOKEN` / `WEBHOOK_VERIFY_TOKEN`).
+2. In the Meta App dashboard, set the webhook callback URL and verify token (`WEBHOOK_VERIFY_TOKEN`; legacy `VERIFY_TOKEN` is accepted as an alias).
 3. Provide `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Set `WHATSAPP_APP_SECRET` to enable HMAC-SHA256 signature verification (recommended in production).
 
 ---
@@ -394,11 +391,7 @@ The server will be available at:
 
 The test suite lives in `tests/` and uses **pytest** (with **pytest-asyncio** for async tests and FastAPI's `TestClient` for end-to-end flows). Test cache artifacts are written to `.pytest_cache/`.
 
-Make sure the virtual environment is active and test dependencies are installed:
-
-```bash
-pip install pytest pytest-asyncio
-```
+Make sure the virtual environment is active (`pytest` and `pytest-asyncio` are installed via `requirements.txt`). The fast tests need no `.env`: `tests/conftest.py` sets dummy values and the e2e tests use SQLite in-memory with a dummy LLM.
 
 Run the full suite:
 
@@ -413,10 +406,10 @@ pytest -v
 pytest tests/test_e2e_workflow.py
 ```
 
-Coverage:
+Integration tests (real PostgreSQL + Groq; skipped unless real `DATABASE_URL` and `GROQ_API_KEY` are set):
 
 ```bash
-pytest --cov=app
+pytest -m integration
 ```
 
 Test modules include:
@@ -449,7 +442,7 @@ All settings are defined in `app/core/config.py` and sourced from `.env`:
 | `WHATSAPP_APP_SECRET` | `""` | Enables webhook HMAC signature verification. |
 | `WHATSAPP_API_VERSION` | `v21.0` | Meta Graph API version. |
 | `WHATSAPP_BASE_URL` | `https://graph.facebook.com` | Meta Graph API base URL. |
-| `VERIFY_TOKEN` / `WEBHOOK_VERIFY_TOKEN` | `""` | Webhook verification token. |
+| `WEBHOOK_VERIFY_TOKEN` (alias `VERIFY_TOKEN`) | `""` | Webhook verification token. |
 | `WEBHOOK_URL` | `""` | Public webhook URL (informational). |
 | `MEMORY_WINDOW_SIZE` | `20` | Number of recent messages sent to the LLM. |
 | `TOOL_EXECUTION_TIMEOUT` | `15` | Tool execution timeout (seconds). |

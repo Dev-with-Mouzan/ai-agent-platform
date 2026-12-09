@@ -4,7 +4,6 @@ from app.agents.tools.adapters.factory import ToolAdapterFactory
 from app.agents.tools.adapters.groq_adapter import GroqToolAdapter
 from app.agents.tools.metadata import ToolMetadata
 from app.agents.tools.parameters import ToolParameter, ToolParameterType
-from app.agents.tools.schemas import ToolCall
 
 
 @pytest.fixture
