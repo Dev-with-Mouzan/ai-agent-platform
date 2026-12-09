@@ -40,11 +40,11 @@ The codebase follows a strict layered architecture: the **API layer contains no 
 
 The AI Agent Platform is an extensible backend for running tool-using conversational agents across communication channels. It provides:
 
-- **Agent orchestration** with a LangGraph state machine (nodes, conditional edges, and a memory checkpointer).
+- **Agent orchestration** with a LangGraph state machine (nodes and conditional edges).
 - **A provider-agnostic LLM abstraction** (`BaseLLMProvider`) with a Groq implementation and a factory for adding new providers.
 - **A provider-agnostic tool framework**: a registry, a decision engine that adapts to provider capabilities, tool-calling adapters, and concrete tools (calculator, datetime, web search, HTTP client).
 - **Channel abstraction** (`BaseChannelAdapter` + normalized domain models) so vendor-specific payloads never leak into business logic. WhatsApp Cloud API is fully wired; other channels are enumerated and ready to implement.
-- **Persistent conversation memory** in PostgreSQL (users, conversations, messages) plus a LangGraph checkpointer for graph state.
+- **Persistent conversation memory** in PostgreSQL (users, conversations, messages). This DB history is the single source of conversation memory (windowed by `MEMORY_WINDOW_SIZE`); the graph itself is stateless.
 - **Clean dependency injection** through FastAPI `Depends`, with composable repositories and services.
 
 ---
@@ -91,7 +91,6 @@ The intelligence of the platform. Fully decoupled from FastAPI and SQLAlchemy.
 | `agents/nodes/tool_execution.py` | `tool_execution_node`: runs a requested tool with timeout + error handling. |
 | `agents/edges/tool_routing.py` | `route_after_chat`: conditional edge deciding `tool_execution` vs `END`. |
 | `agents/runtime/builder.py` / `context.py` | `RuntimeBuilder` + `AgentContext`: assembles shared runtime dependencies. |
-| `agents/memory/checkpointer.py` | LangGraph checkpointer (InMemory by default, optional PostgreSQL). |
 | `agents/composer/prompt_composer.py` | `PromptComposer`: merges system + chat prompts with history. |
 | `agents/prompts/` | Prompt providers (`SystemPrompt`, `ChatPrompt`) behind a `PromptManager`. |
 | `agents/tools/` | Tool framework: `base`, `registry`, `decision_engine`, `selector`, `metadata`, `parameters`, `schemas`, `exceptions`. |
@@ -224,7 +223,7 @@ Interactive API docs are available at `/docs` (Swagger UI) and `/redoc` when the
 
 - **Multi-channel architecture** with vendor-agnostic normalized message models.
 - **WhatsApp Cloud API integration** — webhook verification, HMAC-SHA256 signature validation, text send/reply, and read receipts.
-- **LangGraph agent workflow** — chat and tool-execution nodes with conditional routing and a pluggable checkpointer.
+- **LangGraph agent workflow** — chat and tool-execution nodes with conditional routing, native LLM tool calling (with a `/tool` fallback) and a `MAX_TOOL_ITERATIONS` guard.
 - **Provider-agnostic LLM layer** — `BaseLLMProvider` interface, `LLMFactory`, Groq implementation, and capability discovery.
 - **Extensible tool framework** — registry, metadata/parameters schema, decision engine, and provider adapters (Groq/OpenAI function calling).
 - **Concrete tools** — safe calculator, timezone-aware datetime, web search, and HTTP client.
@@ -330,7 +329,6 @@ WEBHOOK_URL=
 # ==========================
 MEMORY_WINDOW_SIZE=20
 TOOL_EXECUTION_TIMEOUT=15
-CHECKPOINTER_TYPE=memory   # "memory" or "postgres"
 
 # ==========================
 # LangSmith (optional)
@@ -446,7 +444,6 @@ All settings are defined in `app/core/config.py` and sourced from `.env`:
 | `WEBHOOK_URL` | `""` | Public webhook URL (informational). |
 | `MEMORY_WINDOW_SIZE` | `20` | Number of recent messages sent to the LLM. |
 | `TOOL_EXECUTION_TIMEOUT` | `15` | Tool execution timeout (seconds). |
-| `CHECKPOINTER_TYPE` | `memory` | LangGraph checkpointer (`memory` or `postgres`). |
 | `LANGCHAIN_API_KEY` | `""` | LangSmith API key (optional tracing). |
 | `LANGCHAIN_TRACING_V2` | `False` | Enable LangSmith tracing. |
 | `LANGCHAIN_PROJECT` | `""` | LangSmith project name. |

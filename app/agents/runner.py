@@ -36,17 +36,10 @@ class AgentRunner:
         """
         Execute the LangGraph workflow.
         """
-        
-        thread_id = state["conversation_id"]
 
         result = await self._graph.ainvoke(
             state,
             context=self._context,
-            config={
-                "configurable": {
-                    "thread_id": thread_id,
-                }
-            },
         )
 
         return result

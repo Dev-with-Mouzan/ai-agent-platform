@@ -7,7 +7,6 @@ Responsible for constructing and compiling the conversation graph.
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.edges.tool_routing import route_after_chat
-from app.agents.memory.checkpointer import checkpointer
 from app.agents.nodes.chat import chat_node
 from app.agents.nodes.tool_execution import tool_execution_node
 from app.agents.state.conversation_state import ConversationState
@@ -45,6 +44,6 @@ class GraphBuilder:
             "chat",
         )
 
-        return workflow.compile(
-            checkpointer=checkpointer,
-        )
+        # Stateless between requests: conversation memory lives in the DB
+        # (AgentService builds the history window), not in a checkpointer.
+        return workflow.compile()
