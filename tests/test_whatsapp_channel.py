@@ -16,7 +16,7 @@ client = TestClient(app)
 
 
 def test_whatsapp_verification_success(monkeypatch):
-    monkeypatch.setattr(settings, "VERIFY_TOKEN", "test_secret_token")
+    monkeypatch.setattr(settings, "WEBHOOK_VERIFY_TOKEN", "test_secret_token")
     
     response = client.get(
         "/api/v1/channels/whatsapp/webhook",
@@ -31,7 +31,7 @@ def test_whatsapp_verification_success(monkeypatch):
 
 
 def test_whatsapp_verification_invalid_token(monkeypatch):
-    monkeypatch.setattr(settings, "VERIFY_TOKEN", "correct_token")
+    monkeypatch.setattr(settings, "WEBHOOK_VERIFY_TOKEN", "correct_token")
     
     response = client.get(
         "/api/v1/channels/whatsapp/webhook",

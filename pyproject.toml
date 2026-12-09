@@ -1,1 +1,14 @@
-# Project dependencies & build system
+# Project metadata. Dependencies live in requirements.txt (source of truth).
+[project]
+name = "ai-agent-platform"
+version = "1.0.0"
+description = "Multi-channel AI agent platform (FastAPI + LangGraph + Groq + PostgreSQL + WhatsApp)"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "integration: needs a real DATABASE_URL and GROQ_API_KEY (skipped otherwise)",
+]

@@ -21,9 +21,10 @@ def test_selector_returns_none_for_normal_message():
     assert result is None
 
 
-def test_selector_returns_tool_call():
+def test_selector_returns_none_for_unknown_tool_name():
     """
-    Messages beginning with '/tool' should request the echo tool.
+    '/tool' with an unknown tool name must not request any tool
+    (there is no echo tool to fall back to).
     """
 
     selector = ToolSelector()
@@ -35,10 +36,21 @@ def test_selector_returns_tool_call():
         "latest_message": "/tool Hello World",
     }
 
+    assert selector.select(state) is None
+
+
+def test_selector_maps_known_tool_name():
+    selector = ToolSelector()
+
+    state = {
+        "conversation_id": "conversation-1",
+        "user_id": "user-1",
+        "messages": [],
+        "latest_message": "/tool calc 25 * 4",
+    }
+
     result = selector.select(state)
 
     assert isinstance(result, ToolCall)
-    assert result.tool_name == "echo"
-    assert result.arguments == {
-        "message": "/tool Hello World",
-    }
+    assert result.tool_name == "calculator"
+    assert result.arguments == {"expression": "25 * 4"}

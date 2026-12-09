@@ -50,14 +50,14 @@ def test_decide_with_rule_trigger(
     provider = DummyLLMProvider()
     state: ConversationState = {
         "messages": [],
-        "latest_message": "/tool hello world",
+        "latest_message": "/tool calc 1 + 1",
     }
 
     tool_call = decision_engine.decide(state, provider, registry)
 
     assert tool_call is not None
-    assert tool_call.tool_name == "echo"
-    assert tool_call.arguments["message"] == "/tool hello world"
+    assert tool_call.tool_name == "calculator"
+    assert tool_call.arguments["expression"] == "1 + 1"
 
 
 def test_decide_with_native_tool_calling_capability(

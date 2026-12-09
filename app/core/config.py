@@ -1,4 +1,5 @@
 # Application configuration / Settings
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
@@ -20,8 +21,11 @@ class Settings(BaseSettings):
     # WhatsApp
     WHATSAPP_ACCESS_TOKEN: str = ""
     WHATSAPP_PHONE_NUMBER_ID: str = ""
-    VERIFY_TOKEN: str = ""
-    WEBHOOK_VERIFY_TOKEN: str = ""
+    # VERIFY_TOKEN is a legacy alias for WEBHOOK_VERIFY_TOKEN
+    WEBHOOK_VERIFY_TOKEN: str = Field(
+        default="",
+        validation_alias=AliasChoices("WEBHOOK_VERIFY_TOKEN", "VERIFY_TOKEN"),
+    )
     WHATSAPP_APP_SECRET: str = ""
     WHATSAPP_API_VERSION: str = "v21.0"
     WHATSAPP_BASE_URL: str = "https://graph.facebook.com"

@@ -64,15 +64,8 @@ class ToolSelector:
                     tool_name="http_client",
                     arguments={"url": arg_str},
                 )
-            elif tool_target in ("echo", "hello"):
-                return ToolCall(
-                    tool_name="echo",
-                    arguments={"message": raw_message},
-                )
-            else:
-                return ToolCall(
-                    tool_name="echo",
-                    arguments={"message": raw_message},
-                )
+
+            # Unknown tool name: no matching registered tool, so don't request one.
+            return None
 
         return None

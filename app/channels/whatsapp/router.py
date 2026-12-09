@@ -33,7 +33,7 @@ async def verify_webhook(
     """
     logger.info("Received WhatsApp webhook verification request", mode=hub_mode)
 
-    expected_verify_token = settings.VERIFY_TOKEN or settings.WEBHOOK_VERIFY_TOKEN
+    expected_verify_token = settings.WEBHOOK_VERIFY_TOKEN
 
     if hub_mode == "subscribe" and hub_verify_token and hub_verify_token == expected_verify_token:
         logger.info("WhatsApp webhook verified successfully")
