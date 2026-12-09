@@ -1,20 +1,33 @@
 """
 Chat node.
 
-This node is responsible for generating an AI response.
+Generates the assistant reply. The LLM decides on tools itself (native
+tool calling); the `/tool <name> <args>` prefix is kept as a fallback.
 
-Responsibilities:
-- Read conversation state
-- Call the configured LLM provider
-- Return updated state
+When tools are requested the node stores the assistant message *with its
+tool_calls* in the state and routes to tool execution, which appends one
+tool message per id. The next pass through this node then sees a valid
+assistant(tool_calls) -> tool(s) sequence.
 """
 
+import uuid
 from typing import Any
 
 from app.agents.runtime.context import AgentContext
 from app.agents.state.conversation_state import ConversationState
-from app.llm.schemas import LLMMessage
-from app.llm.schemas import MessageRole
+from app.agents.tools.adapters.factory import ToolAdapterFactory
+from app.agents.tools.schemas import ToolCall
+from app.core.config import settings
+from app.llm.schemas import LLMMessage, LLMToolCall, MessageRole
+
+_TOOL_LIMIT_REPLY = (
+    "I couldn't finish that request (tool step limit reached). "
+    "Please try rephrasing it."
+)
+
+
+def _new_call_id() -> str:
+    return f"call_{uuid.uuid4().hex[:24]}"
 
 
 async def chat_node(
@@ -22,74 +35,64 @@ async def chat_node(
     runtime: Any,
 ) -> dict:
     """
-    Generate an AI response.
+    Generate an AI response, or request tool execution.
     """
 
-    context: AgentContext
-
-    if hasattr(runtime, "context"):
-        context = runtime.context
-    else:
-        context = runtime
+    context: AgentContext = runtime.context if hasattr(runtime, "context") else runtime
 
     if not isinstance(context, AgentContext):
         raise TypeError(
             "Expected runtime context to be an AgentContext instance."
         )
 
-    tool_result = state.get("tool_result")
+    provider = context.llm_provider
+    registry = context.tool_registry
+    iterations = state.get("tool_iterations", 0)
+    limit_reached = iterations >= settings.MAX_TOOL_ITERATIONS
 
-    # If a tool was executed in the previous step, append tool output to context
-    input_messages = list(state["messages"])
-    if tool_result is not None:
-        tool_output_str = tool_result.output if tool_result.success else f"Error: {tool_result.error}"
-        input_messages.append(
-            LLMMessage(
-                role=MessageRole.SYSTEM,
-                content=f"[Tool Execution Result]: {tool_output_str}",
+    tools = None
+    if provider.supports_tool_calling() and registry.list_metadata():
+        adapter = ToolAdapterFactory.get_adapter(provider)
+        tools = adapter.format_tools(registry.list_metadata())
+
+    messages = context.prompt_composer.compose(list(state["messages"]))
+    response = await provider.generate(messages, tools=tools)
+
+    requested: list[ToolCall] = []
+    if not limit_reached:
+        requested = [
+            ToolCall(id=c.id, tool_name=c.name, arguments=c.arguments)
+            for c in response.tool_calls
+        ]
+        if not requested:
+            fallback = context.tool_decision_engine.decide(
+                state, provider, registry
             )
-        )
+            if fallback is not None:
+                requested = [fallback.model_copy(update={"id": _new_call_id()})]
 
-    messages = context.prompt_composer.compose(input_messages)
-
-    response = await context.llm_provider.generate(messages)
-
-    # If tool_result was present, we already executed a tool for this turn
-    if tool_result is not None:
-        final_content = response.content
-        if not final_content and tool_result.success:
-            final_content = f"Tool output: {tool_result.output}"
-
-        return {
-            "response": final_content,
-            "messages": [
-                *state["messages"],
-                LLMMessage(
-                    role=MessageRole.ASSISTANT,
-                    content=final_content,
-                ),
+    if requested:
+        assistant = LLMMessage(
+            role=MessageRole.ASSISTANT,
+            content=response.content if response.tool_calls else "",
+            tool_calls=[
+                LLMToolCall(id=c.id, name=c.tool_name, arguments=c.arguments)
+                for c in requested
             ],
-            "tool_call": None,
-            "tool_result": None,
+        )
+        return {
+            "messages": [*state["messages"], assistant],
+            "tool_calls": requested,
+            "tool_iterations": iterations + 1,
         }
 
-    tool_call = context.tool_decision_engine.decide(
-        state,
-        context.llm_provider,
-        context.tool_registry,
-    )
-
-    result = {
-        "response": response.content,
+    final_text = response.content or (_TOOL_LIMIT_REPLY if limit_reached else "")
+    return {
+        "response": final_text,
         "messages": [
             *state["messages"],
-            LLMMessage(
-                role=MessageRole.ASSISTANT,
-                content=response.content,
-            ),
+            LLMMessage(role=MessageRole.ASSISTANT, content=final_text),
         ],
-        "tool_call": tool_call,
-        "tool_result": None,
+        "tool_calls": [],
+        "tool_iterations": 0,
     }
-
-    return result

@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     
     # Tool Execution & Checkpointer
     TOOL_EXECUTION_TIMEOUT: int = 15
-    CHECKPOINTER_TYPE: str = "memory"
+    MAX_TOOL_ITERATIONS: int = 3
     
     # LangSmith
     LANGCHAIN_API_KEY: str = ""

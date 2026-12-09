@@ -14,9 +14,13 @@ class BaseLLMProvider(ABC):
     async def generate(
         self,
         messages: list[LLMMessage],
+        tools: list[dict] | None = None,
     ) -> LLMResponse:
         """
         Generate a response from the provider.
+
+        `tools` are provider-formatted tool schemas. When given, the model
+        may answer with `LLMResponse.tool_calls` instead of text.
         """
         raise NotImplementedError
     

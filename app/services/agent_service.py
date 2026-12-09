@@ -142,6 +142,7 @@ class AgentService:
                 "user_id": str(user.id),
                 "messages": llm_messages,
                 "latest_message": request.message,
+                "tool_iterations": 0,
             }
 
             agent_result = await self.agent_runner.run(state)

@@ -2,7 +2,7 @@ from typing import NotRequired
 
 from typing_extensions import TypedDict
 
-from app.agents.tools.schemas import ToolCall, ToolResult
+from app.agents.tools.schemas import ToolCall
 from app.llm.schemas import LLMMessage
 
 
@@ -23,8 +23,8 @@ class ConversationState(TypedDict):
     # Final assistant response
     response: NotRequired[str]
 
-    # Requested tool (if any)
-    tool_call: NotRequired[ToolCall | None]
+    # Tools requested by the last assistant message (executed together)
+    tool_calls: NotRequired[list[ToolCall]]
 
-    # Tool execution result
-    tool_result: NotRequired[ToolResult | None]
+    # Tool rounds already run for the current user turn (loop guard)
+    tool_iterations: NotRequired[int]

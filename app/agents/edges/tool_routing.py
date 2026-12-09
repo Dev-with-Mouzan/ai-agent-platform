@@ -17,13 +17,11 @@ def route_after_chat(
     Determine whether the workflow should execute a tool.
 
     Returns:
-        - "tool_execution" if a tool has been requested.
+        - "tool_execution" if tools have been requested.
         - "__end__" otherwise.
     """
 
-    tool_call = state.get("tool_call")
-
-    if tool_call is None:
+    if not state.get("tool_calls"):
         return "__end__"
 
     return "tool_execution"

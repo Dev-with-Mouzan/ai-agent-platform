@@ -12,6 +12,11 @@ class ToolCall(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    id: str | None = Field(
+        default=None,
+        description="Provider tool_call id; answered by one tool message.",
+    )
+
     tool_name: str = Field(
         ...,
         description="Unique name of the tool to execute.",

@@ -29,9 +29,6 @@ class ToolSelector:
             otherwise None.
         """
 
-        if state.get("tool_result") is not None:
-            return None
-
         raw_message = state.get("latest_message", "").strip()
         message_lower = raw_message.lower()
 

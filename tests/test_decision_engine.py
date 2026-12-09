@@ -89,3 +89,16 @@ def test_decide_with_structured_output_capability(
 
     tool_call = decision_engine.decide(state, provider, registry)
     assert tool_call is None
+
+
+def test_decide_returns_none_after_a_tool_round_already_ran(
+    registry: ToolRegistry,
+    decision_engine: ToolDecisionEngine,
+) -> None:
+    state: ConversationState = {
+        "messages": [],
+        "latest_message": "/tool calc 1 + 1",
+        "tool_iterations": 1,
+    }
+
+    assert decision_engine.decide(state, DummyLLMProvider(), registry) is None

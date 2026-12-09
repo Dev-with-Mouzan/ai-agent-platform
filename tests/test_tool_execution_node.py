@@ -10,6 +10,7 @@ from app.agents.tools.metadata import ToolMetadata
 from app.agents.tools.parameters import ToolParameter, ToolParameterType
 from app.agents.tools.registry import ToolRegistry
 from app.agents.tools.schemas import ToolCall, ToolResult
+from app.llm.schemas import MessageRole
 from tests.fixtures.llm import DummyLLMProvider
 
 
@@ -101,10 +102,13 @@ async def test_tool_execution_success():
         "user_id": "user-1",
         "messages": [],
         "latest_message": "Hello",
-        "tool_call": ToolCall(
-            tool_name="echo",
-            arguments={},
-        ),
+        "tool_calls": [
+            ToolCall(
+                id="call_1",
+                tool_name="echo",
+                arguments={},
+            )
+        ],
     }
 
     result = await tool_execution_node(
@@ -112,6 +116,8 @@ async def test_tool_execution_success():
         runtime,
     )
 
-    assert result["tool_result"].success is True
-    assert result["tool_result"].output == "Echo executed"
-    assert result["tool_call"] is None
+    tool_message = result["messages"][-1]
+    assert tool_message.role == MessageRole.TOOL
+    assert tool_message.tool_call_id == "call_1"
+    assert tool_message.content == "Echo executed"
+    assert result["tool_calls"] == []

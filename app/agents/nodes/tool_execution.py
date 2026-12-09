@@ -1,25 +1,57 @@
 """
 Tool execution node.
 
-Responsible for executing tool calls produced by other nodes.
-
-This node:
-- reads ToolCall from the graph state
-- retrieves the tool from ToolRegistry
-- executes the tool
-- stores ToolResult back into the state
+Executes every tool call requested by the last assistant message and
+appends one tool-role message per tool_call id to the conversation.
 
 It never performs LLM reasoning.
 """
 
 import asyncio
+import uuid
+
 from langgraph.runtime import Runtime
 
 from app.agents.runtime.context import AgentContext
 from app.agents.state.conversation_state import ConversationState
 from app.agents.tools.exceptions import ToolError
-from app.agents.tools.schemas import ToolResult
+from app.agents.tools.schemas import ToolCall, ToolResult
 from app.core.config import settings
+from app.llm.schemas import LLMMessage, MessageRole
+
+
+async def _run_tool(call: ToolCall, runtime: Runtime[AgentContext]) -> ToolResult:
+    try:
+        tool = runtime.context.tool_registry.get(call.tool_name)
+
+        return await asyncio.wait_for(
+            tool.execute(call),
+            timeout=float(settings.TOOL_EXECUTION_TIMEOUT),
+        )
+
+    except asyncio.TimeoutError:
+        return ToolResult(
+            success=False,
+            output="",
+            error=f"Tool '{call.tool_name}' timed out after {settings.TOOL_EXECUTION_TIMEOUT}s.",
+        )
+    except ToolError as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+    except Exception as exc:
+        return ToolResult(
+            success=False,
+            output="",
+            error=f"Unexpected error executing tool '{call.tool_name}': {exc}",
+        )
+
+
+def _to_tool_message(call: ToolCall, result: ToolResult) -> LLMMessage:
+    content = str(result.output) if result.success else f"Error: {result.error}"
+    return LLMMessage(
+        role=MessageRole.TOOL,
+        content=content,
+        tool_call_id=call.id or f"call_{uuid.uuid4().hex[:24]}",
+    )
 
 
 async def tool_execution_node(
@@ -27,57 +59,24 @@ async def tool_execution_node(
     runtime: Runtime[AgentContext],
 ) -> dict:
     """
-    Execute a tool requested by the workflow.
+    Execute all requested tools and append their results as tool messages.
 
-    Parameters
-    ----------
-    state:
-        Current graph state.
-
-    runtime:
-        LangGraph runtime providing AgentContext.
-
-    Returns
-    -------
-    dict
-        Updated state containing ToolResult and setting tool_call to None.
+    Returns the updated `messages` and clears `tool_calls`.
     """
 
-    tool_call = state.get("tool_call")
+    tool_calls = state.get("tool_calls") or []
 
-    if tool_call is None:
+    if not tool_calls:
         return {}
 
-    registry = runtime.context.tool_registry
-
-    try:
-        tool = registry.get(tool_call.tool_name)
-
-        result = await asyncio.wait_for(
-            tool.execute(tool_call),
-            timeout=float(settings.TOOL_EXECUTION_TIMEOUT),
-        )
-
-    except asyncio.TimeoutError:
-        result = ToolResult(
-            success=False,
-            output="",
-            error=f"Tool '{tool_call.tool_name}' timed out after {settings.TOOL_EXECUTION_TIMEOUT}s.",
-        )
-    except ToolError as exc:
-        result = ToolResult(
-            success=False,
-            output="",
-            error=str(exc),
-        )
-    except Exception as exc:
-        result = ToolResult(
-            success=False,
-            output="",
-            error=f"Unexpected error executing tool '{tool_call.tool_name}': {exc}",
-        )
+    results = await asyncio.gather(
+        *(_run_tool(call, runtime) for call in tool_calls)
+    )
 
     return {
-        "tool_result": result,
-        "tool_call": None,
+        "messages": [
+            *state["messages"],
+            *(_to_tool_message(c, r) for c, r in zip(tool_calls, results)),
+        ],
+        "tool_calls": [],
     }
