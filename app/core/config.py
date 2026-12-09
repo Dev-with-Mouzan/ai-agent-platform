@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     TOOL_EXECUTION_TIMEOUT: int = 15
     MAX_TOOL_ITERATIONS: int = 3
     
+    # Personal assistant mode (numbers: international format, digits only, no "+")
+    OWNER_PHONE: str = ""
+    ASSISTANT_NAME: str = "Hamraaz"
+    DO_NOT_REPLY: str = ""  # comma-separated numbers
+    AUTO_REPLY_ENABLED: bool = True
+
     # Security / rate limiting
     RATE_LIMIT_PER_MIN: int = 20
     HTTP_TOOL_ALLOWED_HOSTS: str = ""  # comma-separated; empty = deny all
