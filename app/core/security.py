@@ -1,48 +1,49 @@
-import hmac
 import hashlib
+import hmac
 from typing import Optional
+
 import structlog
+
+from app.core.config import settings
 
 logger = structlog.get_logger(__name__)
 
+_PREFIX = "sha256="
 
-def verify_whatsapp_signature(
-    payload: bytes,
-    signature_header: Optional[str],
-    app_secret: str,
-) -> bool:
+
+def _secret() -> str:
+    return getattr(settings, "WHATSAPP_APP_SECRET", "") or ""
+
+
+def verify_whatsapp_signature(body: bytes, signature_header: Optional[str]) -> bool:
     """
-    Verify the X-Hub-Signature-256 header sent by Meta WhatsApp webhook using HMAC SHA-256.
+    Verify the X-Hub-Signature-256 header (HMAC-SHA256 of the raw body).
 
-    Args:
-        payload: Raw HTTP request body bytes.
-        signature_header: Value of the 'X-Hub-Signature-256' header (e.g., 'sha256=...').
-        app_secret: Meta Application Secret key from configuration.
-
-    Returns:
-        bool: True if signature matches, False otherwise.
+    DEBUG=true with no secret configured is allowed (dev convenience);
+    otherwise a missing secret, missing header or bad signature is rejected.
     """
-    if not app_secret:
-        logger.warning("WhatsApp app secret is not configured in settings")
+    secret = _secret()
+    if not secret:
+        if getattr(settings, "DEBUG", False):
+            logger.warning("WhatsApp app secret not configured; skipping verification (DEBUG)")
+            return True
+        logger.error("WhatsApp app secret is not configured; rejecting webhook")
         return False
 
-    if not signature_header:
-        logger.warning("Missing X-Hub-Signature-256 header in webhook request")
+    if not signature_header or not signature_header.startswith(_PREFIX):
+        logger.warning("Missing or malformed X-Hub-Signature-256 header")
         return False
 
-    if not signature_header.startswith("sha256="):
-        logger.warning("Malformed signature header prefix", header=signature_header)
-        return False
-
-    expected_sig = signature_header.split("sha256=", 1)[1]
-    calculated_sig = hmac.HMAC(
-        key=app_secret.encode("utf-8"),
-        msg=payload,
-        digestmod=hashlib.sha256,
-    ).hexdigest()
-
-    is_valid = hmac.compare_digest(calculated_sig, expected_sig)
+    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    is_valid = hmac.compare_digest(expected, signature_header[len(_PREFIX):])
     if not is_valid:
         logger.warning("WhatsApp webhook signature verification failed")
-
     return is_valid
+
+
+def validate_security_config() -> None:
+    """Fail fast at startup when production lacks the WhatsApp app secret."""
+    if not getattr(settings, "DEBUG", False) and not _secret():
+        raise RuntimeError(
+            "WHATSAPP_APP_SECRET must be set when DEBUG is false"
+        )

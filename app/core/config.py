@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     TOOL_EXECUTION_TIMEOUT: int = 15
     MAX_TOOL_ITERATIONS: int = 3
     
+    # Security / rate limiting
+    RATE_LIMIT_PER_MIN: int = 20
+    HTTP_TOOL_ALLOWED_HOSTS: str = ""  # comma-separated; empty = deny all
+    HTTP_TOOL_MAX_BYTES: int = 1_000_000
+    HTTP_TOOL_TIMEOUT_SECONDS: int = 10
+
     # LangSmith
     LANGCHAIN_API_KEY: str = ""
     LANGCHAIN_TRACING_V2: bool = False
