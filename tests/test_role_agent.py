@@ -35,7 +35,7 @@ def test_owner_prompt_names_ehsan_personal_assistant():
 def test_restricted_prompt_has_persona_and_safety_rules():
     text = _system(PromptComposer(Role.OTHER))
     assert "AI assistant" in text
-    assert "Ehsan's assistant" in text
+    assert "Hamraaz" in text
     assert "take a message" in text.lower()
     assert "never" in text.lower() and "invent" in text.lower()
     assert "Roman Urdu" in text
