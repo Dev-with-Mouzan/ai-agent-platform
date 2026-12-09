@@ -1,6 +1,9 @@
 """Set dummy env vars before any app module imports `settings`."""
 import os
 
+# Never read a local .env in tests, so local runs behave like CI.
+os.environ["SETTINGS_ENV_FILE"] = ""
+
 _DEFAULTS = {
     "GROQ_API_KEY": "test-key",
     "GROQ_MODEL": "test-model",

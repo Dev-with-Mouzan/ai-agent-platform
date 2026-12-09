@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
@@ -8,6 +10,12 @@ from app.channels.whatsapp.client import WhatsAppClient
 
 
 client = TestClient(app)
+
+TEST_APP_SECRET = "test_app_secret"
+
+
+def _sign(body: bytes, secret: str = TEST_APP_SECRET) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
 def test_whatsapp_verification_success(monkeypatch):
@@ -56,8 +64,8 @@ def test_whatsapp_signature_validation_failure(monkeypatch):
 
 
 def test_whatsapp_webhook_post_flow(monkeypatch):
-    monkeypatch.setattr(settings, "WHATSAPP_APP_SECRET", "")
-    
+    monkeypatch.setattr(settings, "WHATSAPP_APP_SECRET", TEST_APP_SECRET)
+
     payload = {
         "object": "whatsapp_business_account",
         "entry": [
@@ -103,9 +111,14 @@ def test_whatsapp_webhook_post_flow(monkeypatch):
         )
         mock_chat.return_value.response = "Hello! How can I assist you today?"
 
+        body = json.dumps(payload).encode("utf-8")
         response = client.post(
             "/api/v1/channels/whatsapp/webhook",
-            json=payload,
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Hub-Signature-256": _sign(body),
+            },
         )
 
         assert response.status_code == 200

@@ -1,6 +1,7 @@
 # Application configuration / Settings
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+import os
 from functools import lru_cache
 
 
@@ -59,7 +60,9 @@ class Settings(BaseSettings):
 # It ensures the settings are loaded only once during the application's lifetime instead of reading .env repeatedly.
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    # SETTINGS_ENV_FILE overrides the dotenv path; an empty value disables .env loading.
+    env_file = os.environ.get("SETTINGS_ENV_FILE", ".env") or None
+    return Settings(_env_file=env_file)
 
 
 settings = get_settings()
