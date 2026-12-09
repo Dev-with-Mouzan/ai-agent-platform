@@ -14,6 +14,9 @@ class ConversationState(TypedDict):
     conversation_id: str
     user_id: str
 
+    # Sender role ("owner" | "other"), set server-side. Missing = restricted.
+    role: NotRequired[str]
+
     # Complete conversation history
     messages: list[LLMMessage]
 

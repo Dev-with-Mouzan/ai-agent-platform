@@ -10,6 +10,7 @@ from app.agents.tools.metadata import ToolMetadata
 from app.agents.tools.parameters import ToolParameter, ToolParameterType
 from app.agents.tools.registry import ToolRegistry
 from app.agents.tools.schemas import ToolCall, ToolResult
+from app.core.roles import Role
 from app.llm.schemas import MessageRole
 from tests.fixtures.llm import DummyLLMProvider
 
@@ -63,6 +64,7 @@ async def test_tool_execution_without_tool_call():
         prompt_composer=PromptComposer(),
         tool_registry=ToolRegistry(),
         tool_decision_engine=ToolDecisionEngine(),
+        role=Role.OWNER,
     )
 
     runtime = DummyRuntime(context)
@@ -93,6 +95,7 @@ async def test_tool_execution_success():
         prompt_composer=PromptComposer(),
         tool_registry=registry,
         tool_decision_engine=ToolDecisionEngine(),
+        role=Role.OWNER,
     )
 
     runtime = DummyRuntime(context)

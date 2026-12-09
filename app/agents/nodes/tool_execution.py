@@ -17,6 +17,7 @@ from app.agents.state.conversation_state import ConversationState
 from app.agents.tools.exceptions import ToolError
 from app.agents.tools.schemas import ToolCall, ToolResult
 from app.core.config import settings
+from app.core.roles import Role
 from app.llm.schemas import LLMMessage, MessageRole
 
 
@@ -68,6 +69,17 @@ async def tool_execution_node(
 
     if not tool_calls:
         return {}
+
+    if runtime.context.role is not Role.OWNER:
+        # Defence in depth: never execute tools outside the owner context.
+        refusal = ToolResult(success=False, output="", error="Tools are not available.")
+        return {
+            "messages": [
+                *state["messages"],
+                *(_to_tool_message(c, refusal) for c in tool_calls),
+            ],
+            "tool_calls": [],
+        }
 
     results = await asyncio.gather(
         *(_run_tool(call, runtime) for call in tool_calls)

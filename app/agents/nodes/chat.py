@@ -18,6 +18,7 @@ from app.agents.state.conversation_state import ConversationState
 from app.agents.tools.adapters.factory import ToolAdapterFactory
 from app.agents.tools.schemas import ToolCall
 from app.core.config import settings
+from app.core.roles import Role
 from app.llm.schemas import LLMMessage, LLMToolCall, MessageRole
 
 _TOOL_LIMIT_REPLY = (
@@ -59,7 +60,8 @@ async def chat_node(
     response = await provider.generate(messages, tools=tools)
 
     requested: list[ToolCall] = []
-    if not limit_reached:
+    # Tools are owner-only, regardless of what the model asks for.
+    if not limit_reached and context.role is Role.OWNER:
         requested = [
             ToolCall(id=c.id, tool_name=c.name, arguments=c.arguments)
             for c in response.tool_calls

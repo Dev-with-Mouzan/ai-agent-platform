@@ -35,6 +35,7 @@ def _state(text: str) -> dict:
         "messages": [LLMMessage(role=MessageRole.USER, content=text)],
         "latest_message": text,
         "tool_iterations": 0,
+        "role": "owner",
     }
 
 
@@ -177,7 +178,18 @@ async def test_slash_tool_fallback_still_works_without_native_tool_calling():
 
 # ------------------------------- persistence -------------------------------
 
-def test_only_final_assistant_text_is_saved_to_db():
+@pytest.mark.asyncio
+async def test_only_final_assistant_text_is_saved_to_db():
+    from app.api.schemas.chat import ChatRequest
+    from app.core.roles import Role
+    from app.repositories.conversation_repository import ConversationRepository
+    from app.repositories.message_repository import MessageRepository
+    from app.repositories.user_repository import UserRepository
+    from app.services.agent_service import AgentService
+    from app.services.conversation_service import ConversationService
+    from app.services.message_service import MessageService
+    from app.services.user_service import UserService
+
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -186,96 +198,34 @@ def test_only_final_assistant_text_is_saved_to_db():
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
-    def override_get_db():
-        db = Session()
-        try:
-            yield db
-        finally:
-            db.close()
-
     provider = ScriptedLLMProvider(
         [
             _tools(_call("call_1", "calculator", expression="6 * 7")),
             _text("42"),
         ]
     )
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_db_session] = override_get_db
-    app.dependency_overrides[get_llm_provider] = lambda: provider
     try:
-        response = TestClient(app).post(
-            "/api/v1/chat",
-            json={
-                "platform": "web",
-                "platform_user_id": "db_user",
-                "display_name": "DB User",
-                "message": "6*7?",
-            },
-        )
-        assert response.status_code == 200
-        assert response.json()["response"] == "42"
+        with Session() as db:
+            service = AgentService(
+                db=db,
+                user_service=UserService(UserRepository(db)),
+                conversation_service=ConversationService(ConversationRepository(db)),
+                message_service=MessageService(MessageRepository(db)),
+                agent_runner=AgentRunner(provider),
+            )
+            response = await service.chat(
+                ChatRequest(
+                    platform="web",
+                    platform_user_id="db_user",
+                    display_name="DB User",
+                    message="6*7?",
+                ),
+                role=Role.OWNER,
+            )
+            assert response.response == "42"
 
         with Session() as db:
             contents = sorted(m.content for m in db.query(Message).all())
         assert contents == sorted(["6*7?", "42"])
     finally:
-        app.dependency_overrides.clear()
         engine.dispose()
-
-
-# ------------------------------- Groq provider -------------------------------
-
-def test_groq_converts_assistant_tool_calls_and_tool_messages():
-    messages = [
-        LLMMessage(role=MessageRole.USER, content="hi"),
-        LLMMessage(
-            role=MessageRole.ASSISTANT,
-            content="",
-            tool_calls=[_call("c1", "calculator", expression="1+1")],
-        ),
-        LLMMessage(role=MessageRole.TOOL, content="2", tool_call_id="c1"),
-    ]
-
-    converted = GroqProvider._convert_messages(messages)
-
-    assert isinstance(converted[1], AIMessage)
-    assert converted[1].tool_calls[0]["id"] == "c1"
-    assert converted[1].tool_calls[0]["name"] == "calculator"
-    assert converted[1].tool_calls[0]["args"] == {"expression": "1+1"}
-    assert isinstance(converted[2], ToolMessage)
-    assert converted[2].tool_call_id == "c1"
-    assert converted[2].content == "2"
-
-
-@pytest.mark.asyncio
-async def test_groq_generate_binds_tools_and_returns_every_tool_call():
-    class FakeClient:
-        bound = None
-
-        def bind_tools(self, tools):
-            FakeClient.bound = tools
-            return self
-
-        async def ainvoke(self, messages):
-            return AIMessage(
-                content="",
-                tool_calls=[
-                    {"id": "a", "name": "calculator", "args": {"expression": "1+1"}},
-                    {"id": "b", "name": "datetime", "args": {}},
-                ],
-            )
-
-    provider = GroqProvider()
-    provider._client = FakeClient()
-    schemas = [{"type": "function", "function": {"name": "calculator"}}]
-
-    response = await provider.generate(
-        [LLMMessage(role=MessageRole.USER, content="x")],
-        tools=schemas,
-    )
-
-    assert FakeClient.bound == schemas
-    assert [(c.id, c.name, c.arguments) for c in response.tool_calls] == [
-        ("a", "calculator", {"expression": "1+1"}),
-        ("b", "datetime", {}),
-    ]

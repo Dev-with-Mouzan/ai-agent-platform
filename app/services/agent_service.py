@@ -68,6 +68,7 @@ from app.agents.state.conversation_state import ConversationState
 from app.api.schemas.chat import ChatRequest, ChatResponse
 
 from app.llm.schemas import LLMMessage, MessageRole
+from app.core.roles import Role
 
 from app.services.user_service import UserService
 from app.services.conversation_service import ConversationService
@@ -99,6 +100,7 @@ class AgentService:
     async def chat(
         self,
         request: ChatRequest,
+        role: Role = Role.OTHER,
     ) -> ChatResponse:
         """
         Execute the complete AI chat workflow.
@@ -140,6 +142,7 @@ class AgentService:
             state: ConversationState = {
                 "conversation_id": str(conversation.id),
                 "user_id": str(user.id),
+                "role": role.value,  # set server-side only; never from request data
                 "messages": llm_messages,
                 "latest_message": request.message,
                 "tool_iterations": 0,

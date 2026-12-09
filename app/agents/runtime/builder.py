@@ -15,6 +15,7 @@ from app.agents.tools.implementations import (
     SearchTool,
 )
 from app.agents.tools.registry import ToolRegistry
+from app.core.roles import Role
 from app.llm.providers.base import BaseLLMProvider
 
 
@@ -29,20 +30,24 @@ class RuntimeBuilder:
     @staticmethod
     def build(
         llm_provider: BaseLLMProvider,
+        role: Role = Role.OTHER,
     ) -> AgentContext:
         """
         Build and return a fully initialized AgentContext.
         """
 
+        # Non-owners get an EMPTY registry: the LLM never sees any tool schema.
         tool_registry = ToolRegistry()
-        tool_registry.register(CalculatorTool())
-        tool_registry.register(DateTimeTool())
-        tool_registry.register(HTTPTool())
-        tool_registry.register(SearchTool())
+        if role is Role.OWNER:
+            tool_registry.register(CalculatorTool())
+            tool_registry.register(DateTimeTool())
+            tool_registry.register(HTTPTool())
+            tool_registry.register(SearchTool())
 
         return AgentContext(
             llm_provider=llm_provider,
-            prompt_composer=PromptComposer(),
+            prompt_composer=PromptComposer(role),
             tool_registry=tool_registry,
             tool_decision_engine=ToolDecisionEngine(),
+            role=role,
         )

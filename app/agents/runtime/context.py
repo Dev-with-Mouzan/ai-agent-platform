@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from app.core.roles import Role
 from app.agents.composer.prompt_composer import PromptComposer
 from app.agents.tools.decision_engine import ToolDecisionEngine
 from app.agents.tools.registry import ToolRegistry
@@ -19,3 +20,5 @@ class AgentContext:
     prompt_composer: PromptComposer
     tool_registry: ToolRegistry
     tool_decision_engine: ToolDecisionEngine
+    # Restricted unless explicitly built for the owner. Tools only run for OWNER.
+    role: Role = Role.OTHER
