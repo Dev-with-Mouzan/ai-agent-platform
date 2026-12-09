@@ -1,6 +1,12 @@
 from typing import Any, Dict, Optional
 import httpx
 import structlog
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -39,6 +45,8 @@ class WhatsAppClient:
         self.api_version = api_version
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.max_attempts = 3
+        self.retry_wait = 1.0  # exponential backoff multiplier (seconds)
 
     @property
     def _messages_url(self) -> str:
@@ -113,14 +121,32 @@ class WhatsAppClient:
             )
             return False
 
+    @staticmethod
+    def _is_retryable(exc: BaseException) -> bool:
+        """Retry on 5xx, timeouts and network errors (no status code); never on 4xx."""
+        if not isinstance(exc, WhatsAppClientError):
+            return False
+        return exc.status_code is None or exc.status_code >= 500
+
     async def _post(self, url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Internal helper for executing POST requests safely."""
+        """POST with retries (3 attempts) on 5xx/timeouts/network errors only."""
         if not self.access_token or not self.phone_number_id:
             logger.error("WhatsApp credentials missing from client config")
             raise WhatsAppClientError(
                 "WhatsApp client is unconfigured (missing WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID)"
             )
 
+        async for attempt in AsyncRetrying(
+            stop=stop_after_attempt(self.max_attempts),
+            wait=wait_exponential(multiplier=self.retry_wait),
+            retry=retry_if_exception(self._is_retryable),
+            reraise=True,
+        ):
+            with attempt:
+                return await self._post_once(url, payload)
+        raise WhatsAppClientError("unreachable")  # pragma: no cover
+
+    async def _post_once(self, url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             try:
                 response = await client.post(

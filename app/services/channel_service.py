@@ -1,12 +1,21 @@
-from typing import Optional
+from typing import List, Optional
+
 import structlog
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.api.schemas.chat import ChatRequest
 from app.channels.schemas import ChannelType, IncomingChannelMessage, OutgoingChannelMessage
 from app.channels.whatsapp.client import WhatsAppClient
+from app.core.rate_limit import check_rate_limit
+from app.database.models.processed_message import ProcessedMessage
+from app.database.session import SessionLocal
+from app.llm.providers.base import BaseLLMProvider
 from app.services.agent_service import AgentService
 
 logger = structlog.get_logger(__name__)
+
+RATE_LIMIT_REPLY = "You're sending messages too fast. Please wait a minute and try again."
 
 
 class ChannelService:
@@ -21,9 +30,23 @@ class ChannelService:
         self,
         agent_service: AgentService,
         whatsapp_client: WhatsAppClient,
+        db: Optional[Session] = None,
     ):
         self.agent_service = agent_service
         self.whatsapp_client = whatsapp_client
+        self.db = db
+
+    def _claim_message(self, message_id: str) -> bool:
+        """Record the WhatsApp message id; False if it was already processed."""
+        if self.db is None:
+            return True
+        try:
+            self.db.add(ProcessedMessage(wa_message_id=message_id))
+            self.db.commit()
+            return True
+        except IntegrityError:
+            self.db.rollback()
+            return False
 
     async def process_incoming_message(
         self,
@@ -51,6 +74,19 @@ class ChannelService:
             display_name=message.display_name,
             message=message.text,
         )
+
+        if not self._claim_message(message.message_id):
+            logger.info("Skipping duplicate message", message_id=message.message_id)
+            return None
+
+        if not check_rate_limit(f"wa:{message.sender_id}"):
+            logger.warning("Rate limited sender", sender_id=message.sender_id)
+            await self.whatsapp_client.send_text_message(
+                recipient_id=message.sender_id,
+                text=RATE_LIMIT_REPLY,
+                reply_to_message_id=message.message_id,
+            )
+            return None
 
         logger.info("Calling AgentService")
         
@@ -92,3 +128,49 @@ class ChannelService:
         )
 
         return outgoing_msg
+
+
+async def process_messages_in_background(
+    messages: List[IncomingChannelMessage],
+    llm_provider: BaseLLMProvider,
+) -> None:
+    """
+    Process webhook messages after the HTTP response was sent.
+
+    Uses its own DB session (the request-scoped one is closed by then).
+    Errors are logged per message and never raised.
+    """
+    from app.agents.runner import AgentRunner
+    from app.repositories.conversation_repository import ConversationRepository
+    from app.repositories.message_repository import MessageRepository
+    from app.repositories.user_repository import UserRepository
+    from app.services.conversation_service import ConversationService
+    from app.services.message_service import MessageService
+    from app.services.user_service import UserService
+    from app.core.config import settings
+
+    with SessionLocal() as db:
+        agent_service = AgentService(
+            db=db,
+            user_service=UserService(UserRepository(db)),
+            conversation_service=ConversationService(ConversationRepository(db)),
+            message_service=MessageService(MessageRepository(db)),
+            agent_runner=AgentRunner(llm_provider=llm_provider),
+        )
+        whatsapp_client = WhatsAppClient(
+            access_token=settings.WHATSAPP_ACCESS_TOKEN,
+            phone_number_id=settings.WHATSAPP_PHONE_NUMBER_ID,
+            api_version=settings.WHATSAPP_API_VERSION,
+            base_url=settings.WHATSAPP_BASE_URL,
+        )
+        service = ChannelService(agent_service, whatsapp_client, db=db)
+        for msg in messages:
+            try:
+                await service.process_incoming_message(msg)
+            except Exception as exc:
+                db.rollback()
+                logger.error(
+                    "Error processing incoming WhatsApp message",
+                    message_id=msg.message_id,
+                    error=str(exc),
+                )

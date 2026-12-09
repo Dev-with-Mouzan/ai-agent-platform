@@ -52,7 +52,7 @@ def test_whatsapp_signature_validation_failure(monkeypatch):
             "X-Hub-Signature-256": "sha256=invalid_signature",
         },
     )
-    assert response.status_code == 401
+    assert response.status_code == 403
 
 
 def test_whatsapp_webhook_post_flow(monkeypatch):

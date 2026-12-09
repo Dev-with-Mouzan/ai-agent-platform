@@ -23,6 +23,7 @@ python-dotenv==1.2.4
 
 # HTTP Client
 httpx==0.29.0
+tenacity==9.2.1
 
 # Logging
 structlog==26.1.0
