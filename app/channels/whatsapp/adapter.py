@@ -45,8 +45,22 @@ class WhatsAppAdapter(BaseChannelAdapter):
         for entry in payload.entry:
             for change in entry.changes:
                 value = change.value
+                for status in value.statuses or []:
+                    if status.get("status") != "failed":
+                        continue
+                    error = (status.get("errors") or [{}])[0]
+                    logger.error(
+                        "WhatsApp message delivery failed",
+                        recipient=status.get("recipient_id"),
+                        message_id=status.get("id"),
+                        error_code=error.get("code"),
+                        error_title=error.get("title"),
+                    )
+
                 if not value.messages:
                     continue
+
+                phone_number_id = (value.metadata or {}).get("phone_number_id")
 
                 # Build contact mapping for sender display names
                 contact_names: Dict[str, str] = {}
@@ -79,6 +93,7 @@ class WhatsAppAdapter(BaseChannelAdapter):
                         metadata={
                             "wa_id": message.from_user,
                             "field": change.field,
+                            "phone_number_id": phone_number_id,
                         },
                     )
                     normalized_messages.append(incoming_msg)

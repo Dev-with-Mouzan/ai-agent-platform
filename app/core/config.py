@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # WhatsApp
     WHATSAPP_ACCESS_TOKEN: str = ""
     WHATSAPP_PHONE_NUMBER_ID: str = ""
+    # Extra phone_number_ids we accept inbound messages for (comma-separated)
+    WHATSAPP_ALLOWED_PHONE_NUMBER_IDS: str = ""
     # VERIFY_TOKEN is a legacy alias for WEBHOOK_VERIFY_TOKEN
     WEBHOOK_VERIFY_TOKEN: str = Field(
         default="",
@@ -61,7 +63,12 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
+    def allowed_phone_number_ids(self) -> set[str]:
+        """WHATSAPP_PHONE_NUMBER_ID plus the optional comma-separated extras."""
+        ids = {self.WHATSAPP_PHONE_NUMBER_ID, *self.WHATSAPP_ALLOWED_PHONE_NUMBER_IDS.split(",")}
+        return {i.strip() for i in ids if i.strip()}
+
 
 # It ensures the settings are loaded only once during the application's lifetime instead of reading .env repeatedly.
 @lru_cache

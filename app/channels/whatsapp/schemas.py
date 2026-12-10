@@ -29,6 +29,7 @@ class WhatsAppMessage(BaseModel):
 
 class WhatsAppValue(BaseModel):
     messaging_product: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
     contacts: Optional[List[WhatsAppContact]] = None
     messages: Optional[List[WhatsAppMessage]] = None
     statuses: Optional[List[Dict[str, Any]]] = None

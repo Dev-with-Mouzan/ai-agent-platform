@@ -48,9 +48,14 @@ class WhatsAppClient:
         self.max_attempts = 3
         self.retry_wait = 1.0  # exponential backoff multiplier (seconds)
 
+    def _messages_url_for(self, phone_number_id: Optional[str] = None) -> str:
+        """Messages endpoint for `phone_number_id`, defaulting to the configured number."""
+        number = phone_number_id or self.phone_number_id
+        return f"{self.base_url}/{self.api_version}/{number}/messages"
+
     @property
     def _messages_url(self) -> str:
-        return f"{self.base_url}/{self.api_version}/{self.phone_number_id}/messages"
+        return self._messages_url_for()
 
     @property
     def _headers(self) -> Dict[str, str]:
@@ -64,6 +69,7 @@ class WhatsAppClient:
         recipient_id: str,
         text: str,
         reply_to_message_id: Optional[str] = None,
+        phone_number_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Send a plain text message to a WhatsApp recipient.
@@ -72,6 +78,7 @@ class WhatsAppClient:
             recipient_id: Target WhatsApp phone number (e.g. '15551234567').
             text: Text body content.
             reply_to_message_id: Optional incoming message ID for contextual reply.
+            phone_number_id: Send from this business number instead of the configured one.
 
         Returns:
             Dict response from Meta API.
@@ -93,9 +100,11 @@ class WhatsAppClient:
         if reply_to_message_id:
             payload["context"] = {"message_id": reply_to_message_id}
 
-        return await self._post(self._messages_url, payload)
+        return await self._post(self._messages_url_for(phone_number_id), payload)
 
-    async def mark_message_as_read(self, message_id: str) -> bool:
+    async def mark_message_as_read(
+        self, message_id: str, phone_number_id: Optional[str] = None
+    ) -> bool:
         """
         Mark an incoming WhatsApp message as read.
 
@@ -111,7 +120,7 @@ class WhatsAppClient:
             "message_id": message_id,
         }
         try:
-            await self._post(self._messages_url, payload)
+            await self._post(self._messages_url_for(phone_number_id), payload)
             return True
         except WhatsAppClientError as exc:
             logger.warning(

@@ -69,6 +69,16 @@ class ChannelService:
             message_id=message.message_id,
         )
 
+        # A message without a phone_number_id is treated as addressed to the default number.
+        incoming_number = message.metadata.get("phone_number_id")
+        if incoming_number and incoming_number not in settings.allowed_phone_number_ids():
+            logger.warning(
+                "Ignoring message for non-allowed phone_number_id",
+                phone_number_id=incoming_number,
+                message_id=message.message_id,
+            )
+            return None
+
         if not self._claim_message(message.message_id):
             logger.info("Skipping duplicate message", message_id=message.message_id)
             return None
@@ -81,6 +91,10 @@ class ChannelService:
 
     async def _handle_owner(self, message: IncomingChannelMessage) -> Optional[OutgoingChannelMessage]:
         # The owner is exempt from the per-user rate limit.
+        # Caveat (single-number setup): this tracks ONE 24h window, but owner reports are sent
+        # from WHATSAPP_PHONE_NUMBER_ID. If the owner writes to another allowed number
+        # (WHATSAPP_ALLOWED_PHONE_NUMBER_IDS), the window opens on that number, not the
+        # reporting one, and reports may fail to deliver.
         if self.assistant_state:
             self.assistant_state.touch_owner_inbound()
 
@@ -113,6 +127,7 @@ class ChannelService:
                     recipient_id=message.sender_id,
                     text=RATE_LIMIT_REPLY,
                     reply_to_message_id=message.message_id,
+                    phone_number_id=message.metadata.get("phone_number_id"),
                 )
             return None
 
@@ -153,12 +168,16 @@ class ChannelService:
             reply_to_message_id=message.message_id,
         )
         if message.channel == ChannelType.WHATSAPP:
+            number = message.metadata.get("phone_number_id")
             await self.whatsapp_client.send_text_message(
                 recipient_id=outgoing.recipient_id,
                 text=outgoing.text,
                 reply_to_message_id=outgoing.reply_to_message_id,
+                phone_number_id=number,
             )
-            await self.whatsapp_client.mark_message_as_read(message.message_id)
+            await self.whatsapp_client.mark_message_as_read(
+                message.message_id, phone_number_id=number
+            )
         return outgoing
 
     async def _notify_owner(self, report: str) -> None:
