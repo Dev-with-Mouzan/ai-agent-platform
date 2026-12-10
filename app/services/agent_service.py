@@ -97,6 +97,27 @@ class AgentService:
         self.message_service = message_service
         self.agent_runner = agent_runner
 
+    def save_inbound(self, request: ChatRequest) -> None:
+        """Persist user, conversation and the user message only: no agent run, no reply."""
+        try:
+            user = self.user_service.get_or_create_user(
+                platform=request.platform,
+                platform_user_id=request.platform_user_id,
+                display_name=request.display_name,
+            )
+            conversation = self.conversation_service.get_or_create_conversation(
+                user_id=user.id,
+            )
+            self.message_service.save_message(
+                conversation_id=conversation.id,
+                role=MessageRole.USER,
+                content=request.message,
+            )
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
     async def chat(
         self,
         request: ChatRequest,

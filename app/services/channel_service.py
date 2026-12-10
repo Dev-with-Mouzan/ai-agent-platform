@@ -15,6 +15,7 @@ from app.database.session import SessionLocal
 from app.llm.providers.base import BaseLLMProvider
 from app.services.agent_service import AgentService
 from app.services.assistant_state_service import AssistantStateService
+from app.services.message_budget_service import BudgetStatus, MessageBudgetService
 from app.services.owner_report import build_digest_messages, format_report
 
 logger = structlog.get_logger(__name__)
@@ -40,6 +41,7 @@ class ChannelService:
         self.whatsapp_client = whatsapp_client
         self.db = db
         self.assistant_state = AssistantStateService(db) if db is not None else None
+        self.budget = MessageBudgetService(db) if db is not None else None
 
     def _claim_message(self, message_id: str) -> bool:
         """Record the WhatsApp message id; False if it was already processed."""
@@ -83,6 +85,14 @@ class ChannelService:
             logger.info("Skipping duplicate message", message_id=message.message_id)
             return None
 
+        if self.budget and self.budget.status() is BudgetStatus.HARD:
+            logger.warning(
+                "Monthly message limit reached; nothing is sent (message saved only)",
+                message_id=message.message_id,
+            )
+            self._save_inbound(message)
+            return None
+
         if resolve_role(message.sender_id) is Role.OWNER:
             return await self._handle_owner(message)
         return await self._handle_other(message)
@@ -99,7 +109,9 @@ class ChannelService:
             self.assistant_state.touch_owner_inbound()
 
         command = message.text.strip().lower()
-        if self.assistant_state and command in ("/pause", "/resume"):
+        if self.budget and command == "/usage":
+            outgoing = await self._reply(message, self.budget.usage_text())
+        elif self.assistant_state and command in ("/pause", "/resume"):
             self.assistant_state.set_paused(command == "/pause")
             outgoing = await self._reply(
                 message,
@@ -114,6 +126,13 @@ class ChannelService:
     # ------------------------------------------------------------------ others
 
     async def _handle_other(self, message: IncomingChannelMessage) -> Optional[OutgoingChannelMessage]:
+        if self.budget and self.budget.status() is not BudgetStatus.OK:
+            # Soft limit: no agent run, no reply, no owner report. Keep the message.
+            logger.info("Soft message limit reached; saving message without reply",
+                        message_id=message.message_id)
+            self._save_inbound(message)
+            return None
+
         skip_reason = None
         if is_do_not_reply(message.sender_id):
             skip_reason = "do-not-reply list"
@@ -123,9 +142,9 @@ class ChannelService:
         if not check_rate_limit(f"wa:{message.sender_id}"):
             logger.warning("Rate limited sender", sender_id=message.sender_id)
             if skip_reason is None:
-                await self.whatsapp_client.send_text_message(
-                    recipient_id=message.sender_id,
-                    text=RATE_LIMIT_REPLY,
+                await self._send(
+                    message.sender_id,
+                    RATE_LIMIT_REPLY,
                     reply_to_message_id=message.message_id,
                     phone_number_id=message.metadata.get("phone_number_id"),
                 )
@@ -161,6 +180,61 @@ class ChannelService:
         chat_response = await self.agent_service.chat(chat_request, role=role)
         return await self._reply(message, chat_response.response)
 
+    def _save_inbound(self, message: IncomingChannelMessage) -> None:
+        self.agent_service.save_inbound(ChatRequest(
+            platform=message.channel.value,
+            platform_user_id=message.sender_id,
+            display_name=message.display_name,
+            message=message.text,
+        ))
+
+    async def _send(
+        self,
+        recipient_id: str,
+        text: str,
+        reply_to_message_id: Optional[str] = None,
+        phone_number_id: Optional[str] = None,
+        warn: bool = True,
+    ) -> bool:
+        """
+        The single outbound choke point: enforces the hard limit and counts each sent message.
+
+        Returns False (and sends nothing) at the hard limit. Send errors propagate and are not counted.
+        """
+        if self.budget and self.budget.status() is BudgetStatus.HARD:
+            logger.warning("Monthly message limit reached; not sending", recipient_id=recipient_id)
+            return False
+        kwargs = {"recipient_id": recipient_id, "text": text}
+        if reply_to_message_id:
+            kwargs["reply_to_message_id"] = reply_to_message_id
+        if phone_number_id:
+            kwargs["phone_number_id"] = phone_number_id
+        await self.whatsapp_client.send_text_message(**kwargs)
+        if self.budget:
+            self.budget.record_sent()
+            if warn:
+                await self._maybe_warn_owner()
+        return True
+
+    async def _maybe_warn_owner(self) -> None:
+        """Once per month, tell the owner the soft limit was reached (queued if the 24h window is closed)."""
+        owner = normalize_number(settings.OWNER_PHONE)
+        if not owner or self.budget.status() is BudgetStatus.OK:
+            return
+        if not self.budget.claim_soft_warning():
+            return
+        text = self.budget.soft_warning_text()
+        state = self.assistant_state
+        if state is not None and not state.owner_window_open():
+            state.queue_notification(text)
+            return
+        try:
+            await self._send(owner, text, warn=False)
+        except Exception as exc:
+            logger.warning("Soft-limit warning failed; queued", error=str(exc))
+            if state is not None:
+                state.queue_notification(text)
+
     async def _reply(self, message: IncomingChannelMessage, text: str) -> OutgoingChannelMessage:
         outgoing = OutgoingChannelMessage(
             recipient_id=message.sender_id,
@@ -169,15 +243,16 @@ class ChannelService:
         )
         if message.channel == ChannelType.WHATSAPP:
             number = message.metadata.get("phone_number_id")
-            await self.whatsapp_client.send_text_message(
-                recipient_id=outgoing.recipient_id,
-                text=outgoing.text,
+            sent = await self._send(
+                outgoing.recipient_id,
+                outgoing.text,
                 reply_to_message_id=outgoing.reply_to_message_id,
                 phone_number_id=number,
             )
-            await self.whatsapp_client.mark_message_as_read(
-                message.message_id, phone_number_id=number
-            )
+            if sent:
+                await self.whatsapp_client.mark_message_as_read(
+                    message.message_id, phone_number_id=number
+                )
         return outgoing
 
     async def _notify_owner(self, report: str) -> None:
@@ -191,12 +266,14 @@ class ChannelService:
         owner = normalize_number(settings.OWNER_PHONE)
         if not owner:
             return
+        if self.budget and self.budget.status() is not BudgetStatus.OK:
+            return  # soft/hard limit: per-message owner reports are off
         state = self.assistant_state
         if state is not None and not state.owner_window_open():
             state.queue_notification(report)
             return
         try:
-            await self.whatsapp_client.send_text_message(recipient_id=owner, text=report)
+            await self._send(owner, report)
         except Exception as exc:
             logger.warning("Owner notification failed; queued", error=str(exc))
             if state is not None:
@@ -207,15 +284,20 @@ class ChannelService:
         owner = normalize_number(settings.OWNER_PHONE)
         if not owner or self.assistant_state is None:
             return
+        if self.budget and self.budget.status() is BudgetStatus.HARD:
+            return  # keep queued reports for next month
         items = self.assistant_state.pop_pending()
         if not items:
             return
         parts = build_digest_messages([f"📬 Reports while you were away ({len(items)}):", *items])
         for index, part in enumerate(parts):
             try:
-                await self.whatsapp_client.send_text_message(recipient_id=owner, text=part)
+                sent = await self._send(owner, part)
+                error = None if sent else "monthly limit reached"
             except Exception as exc:
-                logger.warning("Digest delivery failed; re-queued", error=str(exc))
+                error = str(exc)
+            if error is not None:
+                logger.warning("Digest delivery failed; re-queued", error=error)
                 for leftover in parts[index:]:
                     self.assistant_state.queue_notification(leftover)
                 return

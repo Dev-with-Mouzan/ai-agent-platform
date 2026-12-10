@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     DO_NOT_REPLY: str = ""  # comma-separated numbers
     AUTO_REPLY_ENABLED: bool = True
 
+    # Monthly outbound WhatsApp budget (Meta's free tier is 1000/month per number)
+    MONTHLY_MESSAGE_LIMIT: int = 1000  # hard: nothing is sent at or above this
+    MONTHLY_SOFT_LIMIT: int = 950  # soft: auto-reply to non-owners stops
+
     # Security / rate limiting
     RATE_LIMIT_PER_MIN: int = 20
     HTTP_TOOL_ALLOWED_HOSTS: str = ""  # comma-separated; empty = deny all

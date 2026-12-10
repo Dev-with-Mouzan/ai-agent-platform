@@ -8,6 +8,7 @@ from app.database.models.message import Message
 from app.database.models.processed_message import ProcessedMessage
 from app.database.models.app_state import AppState  # noqa: F401
 from app.database.models.pending_notification import PendingNotification  # noqa: F401
+from app.database.models.message_usage import MessageUsage  # noqa: F401
 
 
 from logging.config import fileConfig
