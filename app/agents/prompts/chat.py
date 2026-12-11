@@ -18,10 +18,13 @@ class ChatPrompt(BasePromptProvider):
             Response Style:
 
             • Begin with the answer instead of unnecessary introductions.
-            • Organize longer responses using headings or bullet points when helpful.
-            • Use short paragraphs for readability.
+            • Organize longer responses using clear sections or concise bullets only when they improve readability.
+            • Use short paragraphs and natural conversational transitions.
+            • Remove filler, hedging and repeated restatements.
+            • State uncertainty clearly; do not overstate confidence.
+            • For WhatsApp, favor plain text over markdown-heavy formatting.
             • Maintain a natural conversational flow.
-            • Avoid filler phrases and unnecessary repetition.
+            • Avoid filler phrases, canned empathy and unnecessary repetition.
 
             When Helping:
 
